@@ -17,6 +17,7 @@ require('dotenv').config();
 const DATABASE_URL = process.env.DATABASE_URL;
 
 let dbRun, dbGet, dbAll;
+let dbReady;
 
 if (DATABASE_URL) {
   // ========================
@@ -26,7 +27,10 @@ if (DATABASE_URL) {
 
   const pool = new Pool({
     connectionString: DATABASE_URL,
-    ssl: { rejectUnauthorized: false } // Required for most cloud PostgreSQL hosts
+    ssl: { rejectUnauthorized: false },
+    max: Number(process.env.DB_POOL_MAX || 5),
+    idleTimeoutMillis: Number(process.env.DB_IDLE_TIMEOUT_MS || 10_000),
+    connectionTimeoutMillis: Number(process.env.DB_CONNECT_TIMEOUT_MS || 8_000)
   });
 
   pool.on('connect', () => {
@@ -95,13 +99,15 @@ if (DATABASE_URL) {
         )
       `);
 
-      console.log('PostgreSQL tables initialized successfully');
+      await pool.query('CREATE INDEX IF NOT EXISTS vocabularies_user_created_idx ON vocabularies (user_id, created_at DESC)');
+      console.log('PostgreSQL tables and indexes initialized successfully');
     } catch (err) {
       console.error('Error initializing PostgreSQL tables:', err.message);
+      throw err;
     }
   };
 
-  initializeDatabase();
+  dbReady = initializeDatabase();
 
   // dbRun: Execute INSERT/UPDATE/DELETE
   // Returns { id: lastInsertId, changes: rowCount }
@@ -152,31 +158,19 @@ if (DATABASE_URL) {
   const db = new sqlite3.Database(dbPath, (err) => {
     if (err) {
       console.error('Error connecting to database:', err.message);
-    } else {
-      console.log(`Connected to SQLite database at: ${dbPath}`);
-      initializeSQLiteDatabase();
     }
   });
 
-  // Enable foreign keys
-  db.run('PRAGMA foreign_keys = ON');
-
-  function initializeSQLiteDatabase() {
+  dbReady = new Promise((resolve, reject) => {
     db.serialize(() => {
-      // 1. Create Users Table
-      db.run(`
+      db.exec(`
+        PRAGMA foreign_keys = ON;
         CREATE TABLE IF NOT EXISTS users (
           id INTEGER PRIMARY KEY AUTOINCREMENT,
           email TEXT UNIQUE NOT NULL,
           password_hash TEXT NOT NULL,
           created_at DATETIME DEFAULT CURRENT_TIMESTAMP
-        )
-      `, (err) => {
-        if (err) console.error('Error creating users table:', err.message);
-      });
-
-      // 2. Create Vocabularies Table
-      db.run(`
+        );
         CREATE TABLE IF NOT EXISTS vocabularies (
           id INTEGER PRIMARY KEY AUTOINCREMENT,
           user_id INTEGER NOT NULL,
@@ -190,12 +184,19 @@ if (DATABASE_URL) {
           created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
           updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
           FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE CASCADE
-        )
+        );
+        CREATE INDEX IF NOT EXISTS vocabularies_user_created_idx ON vocabularies (user_id, created_at DESC);
       `, (err) => {
-        if (err) console.error('Error creating vocabularies table:', err.message);
+        if (err) {
+          console.error('Error initializing SQLite database:', err.message);
+          reject(err);
+          return;
+        }
+        console.log(`Connected to SQLite database at: ${dbPath}`);
+        resolve();
       });
     });
-  }
+  });
 
   // Promise wrappers for DB operations to enable async/await
   dbRun = (sql, params = []) => {
@@ -238,5 +239,6 @@ if (DATABASE_URL) {
 module.exports = {
   dbRun,
   dbGet,
-  dbAll
+  dbAll,
+  dbReady
 };

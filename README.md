@@ -113,8 +113,15 @@ app.get('*', (req, res) => {
 Set the following system environment variables on your server:
 - `PORT`: Port to bind the server to (e.g. `5001` or `80`).
 - `JWT_SECRET`: A long, random cryptographic string to secure user sessions.
-- `DATABASE_FILE`: Relative path to store the SQLite database (e.g. `/var/data/vocab.db`).
+- `DATABASE_URL`: Required in production. A PostgreSQL connection string used by the Render service.
+- `CORS_ORIGIN`: Comma-separated browser origins allowed to call the API. Include the Vercel production URL.
 - `NODE_ENV`: Set to `production`.
+
+For Vercel, set `VITE_API_BASE_URL` to the public Render API URL including `/api`. The frontend has a safe fallback, but an explicit environment value prevents production builds from silently targeting the wrong service.
+
+### Render Free Instances
+
+Render Free web services can sleep after inactivity and take 50 seconds or more to start. VocabVault keeps normal API requests short, while sign-in uses a bounded, sequential wake-up retry window. This avoids parallel login requests but cannot remove platform cold starts. Use an always-on Render instance or another always-on host when consistently fast first requests are required.
 
 ### 4. Start the Application
 Run:

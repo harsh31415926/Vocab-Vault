@@ -1,19 +1,26 @@
 const express = require('express');
 const cors = require('cors');
-const { dbAll, dbGet, dbRun } = require('./database');
+const { dbAll, dbGet, dbRun, dbReady } = require('./database');
 const { authenticateToken, register, login } = require('./auth');
 require('dotenv').config();
 
 const app = express();
 const PORT = process.env.PORT || 5001;
 
-// Middleware
+const allowedOrigins = (process.env.CORS_ORIGIN || [
+  'http://localhost:5173',
+  'http://localhost:3000',
+  'https://vocab-vault-frontend.vercel.app'
+].join(','))
+  .split(',')
+  .map((origin) => origin.trim())
+  .filter(Boolean);
+
 app.use(cors({
-  origin: [
-    "http://localhost:5173",
-    "http://localhost:3000",
-    "https://vocab-vault-frontend.vercel.app"
-  ],
+  origin(origin, callback) {
+    if (!origin || allowedOrigins.includes(origin)) return callback(null, true);
+    return callback(new Error('Origin is not allowed by CORS'));
+  },
   credentials: true
 }));
 
@@ -381,16 +388,33 @@ app.post('/api/vocabularies/:id/duplicate', authenticateToken, async (req, res) 
 });
 
 // Health Check
-app.get('/api/health', (req, res) => {
-  res.json({
-    status: 'healthy',
-    timestamp: new Date().toISOString(),
-    database: process.env.DATABASE_URL ? 'postgresql' : 'sqlite',
-    environment: process.env.NODE_ENV || 'development'
-  });
+app.get('/api/health', async (req, res) => {
+  try {
+    await dbGet('SELECT 1 AS database_ready');
+    res.json({
+      status: 'healthy',
+      timestamp: new Date().toISOString(),
+      database: process.env.DATABASE_URL ? 'postgresql' : 'sqlite'
+    });
+  } catch (error) {
+    console.error('Health check database error:', error.message);
+    res.status(503).json({
+      status: 'unhealthy',
+      error: 'Database is unavailable.'
+    });
+  }
 });
 
-// Start Server
-app.listen(PORT, () => {
-  console.log(`Vocab Vault backend server listening on port ${PORT}`);
-});
+const start = async () => {
+  try {
+    await dbReady;
+    app.listen(PORT, () => {
+      console.log(`Vocab Vault backend server listening on port ${PORT}`);
+    });
+  } catch (error) {
+    console.error('Vocab Vault could not start because the database is unavailable:', error.message);
+    process.exit(1);
+  }
+};
+
+start();
